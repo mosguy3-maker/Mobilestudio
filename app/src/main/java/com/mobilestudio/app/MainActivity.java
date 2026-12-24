@@ -1,5 +1,6 @@
 package com.mobilestudio.app;
 import android.app.Activity;
+import android.content.SharedPreferences;
 import android.media.*;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -14,12 +15,13 @@ public class MainActivity extends Activity {
   double[] melodyFreq=new double[STEPS];
   String[] melodyName=new String[STEPS];
   boolean playing=false, recording=false;
-  int bpm=120, step=0, recPos=0;
+  int bpm=120, step=0, recPos=0, highlight=-1;
   TextView bpmText;
 
   protected void onCreate(Bundle b){
     super.onCreate(b);
     for(int i=0;i<STEPS;i++) melodyName[i]="-";
+    load();
     LinearLayout root=new LinearLayout(this);
     root.setOrientation(LinearLayout.VERTICAL);
     root.setPadding(16,16,16,16);
@@ -30,10 +32,6 @@ public class MainActivity extends Activity {
     title.setGravity(Gravity.CENTER); root.addView(title);
 
     String[] dn={"KICK","SNARE","HAT","CLAP"};
-    grid[0][0]=grid[0][8]=true;
-    grid[1][4]=grid[1][12]=true;
-    for(int i=0;i<STEPS;i+=2) grid[2][i]=true;
-
     for(int r=0;r<4;r++){
       LinearLayout row=new LinearLayout(this);
       TextView label=new TextView(this);
@@ -45,7 +43,7 @@ public class MainActivity extends Activity {
         Button btn=new Button(this); btn.setTextSize(10); btn.setPadding(0,0,0,0);
         btn.setLayoutParams(new LinearLayout.LayoutParams(0,120,1));
         cells[r][c]=btn; paint(r,c);
-        btn.setOnClickListener(v->{ grid[rr][cc]=!grid[rr][cc]; paint(rr,cc); if(grid[rr][cc]) playDrum(rr); });
+        btn.setOnClickListener(v->{ grid[rr][cc]=!grid[rr][cc]; paint(rr,cc); save(); if(grid[rr][cc]) playDrum(rr); });
         row.addView(btn);
       }
       root.addView(row);
@@ -61,7 +59,7 @@ public class MainActivity extends Activity {
       Button btn=new Button(this); btn.setTextSize(11); btn.setPadding(0,0,0,0);
       btn.setLayoutParams(new LinearLayout.LayoutParams(0,120,1));
       melodyCells[c]=btn; paintMelody(c);
-      btn.setOnClickListener(v->{ melodyFreq[cc]=0; melodyName[cc]="-"; paintMelody(cc); });
+      btn.setOnClickListener(v->{ melodyFreq[cc]=0; melodyName[cc]="-"; paintMelody(cc); save(); });
       mrow.addView(btn);
     }
     root.addView(mrow);
@@ -90,19 +88,20 @@ public class MainActivity extends Activity {
     clearBtn.setOnClickListener(v->{
       for(int r=0;r<4;r++) for(int c=0;c<STEPS;c++){ grid[r][c]=false; paint(r,c); }
       for(int c=0;c<STEPS;c++){ melodyFreq[c]=0; melodyName[c]="-"; paintMelody(c); }
+      save();
     });
     controls.addView(clearBtn);
     root.addView(controls);
 
     bpmText=new TextView(this);
-    bpmText.setText("Tempo: 120 BPM"); bpmText.setTextColor(0xFFFFFFFF);
+    bpmText.setText("Tempo: "+bpm+" BPM"); bpmText.setTextColor(0xFFFFFFFF);
     bpmText.setGravity(Gravity.CENTER); root.addView(bpmText);
     SeekBar seek=new SeekBar(this);
-    seek.setMax(100); seek.setProgress(60);
+    seek.setMax(100); seek.setProgress(bpm-60);
     seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-      public void onProgressChanged(SeekBar s,int p,boolean u){ bpm=60+p; bpmText.setText("Tempo: "+bpm+" BPM"); }
+      public void onProgressChanged(SeekBar s,int p,boolean u){ bpm=60+p; bpmText.setText("Tempo: "+bpm+" BPM"); if(u) save(); }
       public void onStartTrackingTouch(SeekBar s){}
-      public void onStopTrackingTouch(SeekBar s){}
+      public void onStopTrackingTouch(SeekBar s){ save(); }
     });
     root.addView(seek);
 
@@ -116,7 +115,7 @@ public class MainActivity extends Activity {
       key.setOnClickListener(v->{
         playTone(f);
         if(recording){
-          melodyFreq[recPos]=f; melodyName[recPos]=n; paintMelody(recPos);
+          melodyFreq[recPos]=f; melodyName[recPos]=n; paintMelody(recPos); save();
           recPos=(recPos+1)%STEPS;
         }
       });
@@ -126,26 +125,69 @@ public class MainActivity extends Activity {
     setContentView(root);
   }
 
+  void save(){
+    SharedPreferences p=getSharedPreferences("studio",MODE_PRIVATE);
+    StringBuilder g=new StringBuilder();
+    for(int r=0;r<4;r++) for(int c=0;c<STEPS;c++) g.append(grid[r][c]?'1':'0');
+    StringBuilder m=new StringBuilder(), n=new StringBuilder();
+    for(int c=0;c<STEPS;c++){ m.append(melodyFreq[c]).append(","); n.append(melodyName[c]).append(","); }
+    p.edit().putString("grid",g.toString()).putString("melody",m.toString())
+      .putString("names",n.toString()).putInt("bpm",bpm).apply();
+  }
+
+  void load(){
+    SharedPreferences p=getSharedPreferences("studio",MODE_PRIVATE);
+    bpm=p.getInt("bpm",120);
+    String g=p.getString("grid",null);
+    if(g==null || g.length()<64){
+      grid[0][0]=grid[0][8]=true;
+      grid[1][4]=grid[1][12]=true;
+      for(int i=0;i<STEPS;i+=2) grid[2][i]=true;
+      return;
+    }
+    int k=0;
+    for(int r=0;r<4;r++) for(int c=0;c<STEPS;c++) grid[r][c]=g.charAt(k++)=='1';
+    String[] m=p.getString("melody","").split(",");
+    String[] n=p.getString("names","").split(",");
+    for(int c=0;c<STEPS && c<m.length;c++){
+      try{ melodyFreq[c]=Double.parseDouble(m[c]); }catch(Exception e){}
+      if(c<n.length && n[c].length()>0) melodyName[c]=n[c];
+    }
+  }
+
   void paint(int r,int c){
     cells[r][c].setText(grid[r][c]?"●":"○");
-    cells[r][c].setBackgroundColor(grid[r][c]?0xFF00C853:0xFF2A2A32);
+    int col=grid[r][c]?0xFF00C853:0xFF2A2A32;
+    if(c==highlight) col=grid[r][c]?0xFFB9F6CA:0xFF757575;
+    cells[r][c].setBackgroundColor(col);
     cells[r][c].setTextColor(0xFFFFFFFF);
   }
   void paintMelody(int c){
     melodyCells[c].setText(melodyName[c]);
-    melodyCells[c].setBackgroundColor(melodyFreq[c]>0?0xFFFF8F00:0xFF2A2A32);
+    int col=melodyFreq[c]>0?0xFFFF8F00:0xFF2A2A32;
+    if(c==highlight) col=melodyFreq[c]>0?0xFFFFE082:0xFF757575;
+    melodyCells[c].setBackgroundColor(col);
     melodyCells[c].setTextColor(0xFFFFFFFF);
+  }
+  void paintColumn(int c){
+    if(c<0) return;
+    for(int r=0;r<4;r++) paint(r,c);
+    paintMelody(c);
   }
 
   void startLoop(){
     new Thread(()->{
       while(playing){
+        final int cur=step, prev=(step+STEPS-1)%STEPS;
+        highlight=cur;
+        runOnUiThread(()->{ paintColumn(prev); paintColumn(cur); });
         for(int r=0;r<4;r++) if(grid[r][step]) playDrum(r);
         if(melodyFreq[step]>0) playTone(melodyFreq[step]);
         step=(step+1)%STEPS;
         try{ Thread.sleep(60000L/bpm/4); }catch(Exception e){}
       }
-      step=0;
+      step=0; highlight=-1;
+      runOnUiThread(()->{ for(int c=0;c<STEPS;c++) paintColumn(c); });
     }).start();
   }
 
