@@ -7,6 +7,12 @@ import android.widget.*;
 import java.util.Random;
 
 public class MainActivity extends Activity {
+  boolean[][] grid=new boolean[4][8];
+  Button[][] cells=new Button[4][8];
+  boolean playing=false;
+  int bpm=120, step=0;
+  TextView bpmText;
+
   protected void onCreate(Bundle b){
     super.onCreate(b);
     LinearLayout root=new LinearLayout(this);
@@ -16,35 +22,91 @@ public class MainActivity extends Activity {
     TextView title=new TextView(this);
     title.setText("MOBILE STUDIO");
     title.setTextSize(28); title.setTextColor(0xFFFFFFFF);
-    title.setGravity(Gravity.CENTER);
-    root.addView(title);
-    TextView sub=new TextView(this);
-    sub.setText("Piano + Drums - Version 1");
-    sub.setTextColor(0xFFAAAAAA); sub.setGravity(Gravity.CENTER);
-    root.addView(sub);
-    LinearLayout drums=new LinearLayout(this);
+    title.setGravity(Gravity.CENTER); root.addView(title);
+
     String[] dn={"KICK","SNARE","HAT","CLAP"};
-    for(int i=0;i<4;i++){
-      final int t=i;
-      Button btn=new Button(this); btn.setText(dn[i]);
-      btn.setLayoutParams(new LinearLayout.LayoutParams(0,180,1));
-      btn.setOnClickListener(v->playDrum(t));
-      drums.addView(btn);
+    // starter beat so Play works immediately
+    grid[0][0]=grid[0][4]=true;
+    grid[1][2]=grid[1][6]=true;
+    grid[2][0]=grid[2][2]=grid[2][4]=grid[2][6]=true;
+
+    for(int r=0;r<4;r++){
+      LinearLayout row=new LinearLayout(this);
+      TextView label=new TextView(this);
+      label.setText(dn[r]); label.setTextColor(0xFFFFFFFF);
+      label.setLayoutParams(new LinearLayout.LayoutParams(150,140));
+      row.addView(label);
+      for(int c=0;c<8;c++){
+        final int rr=r, cc=c;
+        Button btn=new Button(this);
+        btn.setLayoutParams(new LinearLayout.LayoutParams(0,140,1));
+        cells[r][c]=btn; paint(r,c);
+        btn.setOnClickListener(v->{ grid[rr][cc]=!grid[rr][cc]; paint(rr,cc); if(grid[rr][cc]) playDrum(rr); });
+        row.addView(btn);
+      }
+      root.addView(row);
     }
-    root.addView(drums);
+
+    LinearLayout controls=new LinearLayout(this);
+    Button playBtn=new Button(this); playBtn.setText("PLAY");
+    playBtn.setLayoutParams(new LinearLayout.LayoutParams(0,160,1));
+    playBtn.setOnClickListener(v->{
+      playing=!playing;
+      playBtn.setText(playing?"STOP":"PLAY");
+      if(playing) startLoop();
+    });
+    controls.addView(playBtn);
+    Button clearBtn=new Button(this); clearBtn.setText("CLEAR");
+    clearBtn.setLayoutParams(new LinearLayout.LayoutParams(0,160,1));
+    clearBtn.setOnClickListener(v->{
+      for(int r=0;r<4;r++) for(int c=0;c<8;c++){ grid[r][c]=false; paint(r,c); }
+    });
+    controls.addView(clearBtn);
+    root.addView(controls);
+
+    bpmText=new TextView(this);
+    bpmText.setText("Tempo: 120 BPM"); bpmText.setTextColor(0xFFFFFFFF);
+    bpmText.setGravity(Gravity.CENTER); root.addView(bpmText);
+    SeekBar seek=new SeekBar(this);
+    seek.setMax(100); seek.setProgress(60);
+    seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+      public void onProgressChanged(SeekBar s,int p,boolean u){ bpm=60+p; bpmText.setText("Tempo: "+bpm+" BPM"); }
+      public void onStartTrackingTouch(SeekBar s){}
+      public void onStopTrackingTouch(SeekBar s){}
+    });
+    root.addView(seek);
+
     LinearLayout piano=new LinearLayout(this);
     String[] notes={"C","D","E","F","G","A","B","C"};
     double[] freq={261.63,293.66,329.63,349.23,392,440,493.88,523.25};
     for(int i=0;i<8;i++){
       final double f=freq[i];
       Button key=new Button(this); key.setText(notes[i]);
-      key.setLayoutParams(new LinearLayout.LayoutParams(0,500,1));
+      key.setLayoutParams(new LinearLayout.LayoutParams(0,420,1));
       key.setOnClickListener(v->playTone(f));
       piano.addView(key);
     }
     root.addView(piano);
     setContentView(root);
   }
+
+  void paint(int r,int c){
+    cells[r][c].setText(grid[r][c]?"●":"○");
+    cells[r][c].setBackgroundColor(grid[r][c]?0xFF00C853:0xFF2A2A32);
+    cells[r][c].setTextColor(0xFFFFFFFF);
+  }
+
+  void startLoop(){
+    new Thread(()->{
+      while(playing){
+        for(int r=0;r<4;r++) if(grid[r][step]) playDrum(r);
+        step=(step+1)%8;
+        try{ Thread.sleep(60000L/bpm/2); }catch(Exception e){}
+      }
+      step=0;
+    }).start();
+  }
+
   void playTone(double freq){
     new Thread(()->{
       int sr=44100, len=sr;
@@ -57,6 +119,7 @@ public class MainActivity extends Activity {
       play(buf,sr);
     }).start();
   }
+
   void playDrum(int type){
     new Thread(()->{
       int sr=44100, len=sr/2;
@@ -72,11 +135,13 @@ public class MainActivity extends Activity {
       play(buf,sr);
     }).start();
   }
+
   void play(short[] buf,int sr){
     AudioTrack at=new AudioTrack(AudioManager.STREAM_MUSIC,sr,
       AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT,
       buf.length*2,AudioTrack.MODE_STATIC);
-    at.write(buf,0,buf.length); at.play();    try{ Thread.sleep(buf.length*1000L/sr+150); }catch(Exception e){}
+    at.write(buf,0,buf.length); at.play();
+    try{ Thread.sleep(buf.length*1000L/sr+150); }catch(Exception e){}
     at.stop(); at.release();
   }
 }
