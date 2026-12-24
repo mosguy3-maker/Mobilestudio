@@ -7,41 +7,43 @@ import android.widget.*;
 import java.util.Random;
 
 public class MainActivity extends Activity {
-  boolean[][] grid=new boolean[4][8];
-  Button[][] cells=new Button[4][8];
-  Button[] melodyCells=new Button[8];
-  double[] melodyFreq=new double[8];
-  String[] melodyName={"-","-","-","-","-","-","-","-"};
+  static final int STEPS=16;
+  boolean[][] grid=new boolean[4][STEPS];
+  Button[][] cells=new Button[4][STEPS];
+  Button[] melodyCells=new Button[STEPS];
+  double[] melodyFreq=new double[STEPS];
+  String[] melodyName=new String[STEPS];
   boolean playing=false, recording=false;
   int bpm=120, step=0, recPos=0;
   TextView bpmText;
 
   protected void onCreate(Bundle b){
     super.onCreate(b);
+    for(int i=0;i<STEPS;i++) melodyName[i]="-";
     LinearLayout root=new LinearLayout(this);
     root.setOrientation(LinearLayout.VERTICAL);
-    root.setPadding(24,24,24,24);
+    root.setPadding(16,16,16,16);
     root.setBackgroundColor(0xFF101014);
     TextView title=new TextView(this);
     title.setText("MOBILE STUDIO");
-    title.setTextSize(28); title.setTextColor(0xFFFFFFFF);
+    title.setTextSize(26); title.setTextColor(0xFFFFFFFF);
     title.setGravity(Gravity.CENTER); root.addView(title);
 
     String[] dn={"KICK","SNARE","HAT","CLAP"};
-    grid[0][0]=grid[0][4]=true;
-    grid[1][2]=grid[1][6]=true;
-    grid[2][0]=grid[2][2]=grid[2][4]=grid[2][6]=true;
+    grid[0][0]=grid[0][8]=true;
+    grid[1][4]=grid[1][12]=true;
+    for(int i=0;i<STEPS;i+=2) grid[2][i]=true;
 
     for(int r=0;r<4;r++){
       LinearLayout row=new LinearLayout(this);
       TextView label=new TextView(this);
-      label.setText(dn[r]); label.setTextColor(0xFFFFFFFF);
-      label.setLayoutParams(new LinearLayout.LayoutParams(150,130));
+      label.setText(dn[r]); label.setTextColor(0xFFFFFFFF); label.setTextSize(11);
+      label.setLayoutParams(new LinearLayout.LayoutParams(105,120));
       row.addView(label);
-      for(int c=0;c<8;c++){
+      for(int c=0;c<STEPS;c++){
         final int rr=r, cc=c;
-        Button btn=new Button(this);
-        btn.setLayoutParams(new LinearLayout.LayoutParams(0,130,1));
+        Button btn=new Button(this); btn.setTextSize(10); btn.setPadding(0,0,0,0);
+        btn.setLayoutParams(new LinearLayout.LayoutParams(0,120,1));
         cells[r][c]=btn; paint(r,c);
         btn.setOnClickListener(v->{ grid[rr][cc]=!grid[rr][cc]; paint(rr,cc); if(grid[rr][cc]) playDrum(rr); });
         row.addView(btn);
@@ -51,13 +53,13 @@ public class MainActivity extends Activity {
 
     LinearLayout mrow=new LinearLayout(this);
     TextView mlabel=new TextView(this);
-    mlabel.setText("MELODY"); mlabel.setTextColor(0xFFFFD54F);
-    mlabel.setLayoutParams(new LinearLayout.LayoutParams(150,130));
+    mlabel.setText("MELODY"); mlabel.setTextColor(0xFFFFD54F); mlabel.setTextSize(11);
+    mlabel.setLayoutParams(new LinearLayout.LayoutParams(105,120));
     mrow.addView(mlabel);
-    for(int c=0;c<8;c++){
+    for(int c=0;c<STEPS;c++){
       final int cc=c;
-      Button btn=new Button(this);
-      btn.setLayoutParams(new LinearLayout.LayoutParams(0,130,1));
+      Button btn=new Button(this); btn.setTextSize(11); btn.setPadding(0,0,0,0);
+      btn.setLayoutParams(new LinearLayout.LayoutParams(0,120,1));
       melodyCells[c]=btn; paintMelody(c);
       btn.setOnClickListener(v->{ melodyFreq[cc]=0; melodyName[cc]="-"; paintMelody(cc); });
       mrow.addView(btn);
@@ -73,7 +75,6 @@ public class MainActivity extends Activity {
       if(playing) startLoop();
     });
     controls.addView(playBtn);
-
     Button recBtn=new Button(this); recBtn.setText("REC");
     recBtn.setLayoutParams(new LinearLayout.LayoutParams(0,150,1));
     recBtn.setOnClickListener(v->{
@@ -84,12 +85,11 @@ public class MainActivity extends Activity {
       recBtn.setTextColor(0xFFFFFFFF);
     });
     controls.addView(recBtn);
-
     Button clearBtn=new Button(this); clearBtn.setText("CLEAR");
     clearBtn.setLayoutParams(new LinearLayout.LayoutParams(0,150,1));
     clearBtn.setOnClickListener(v->{
-      for(int r=0;r<4;r++) for(int c=0;c<8;c++){ grid[r][c]=false; paint(r,c); }
-      for(int c=0;c<8;c++){ melodyFreq[c]=0; melodyName[c]="-"; paintMelody(c); }
+      for(int r=0;r<4;r++) for(int c=0;c<STEPS;c++){ grid[r][c]=false; paint(r,c); }
+      for(int c=0;c<STEPS;c++){ melodyFreq[c]=0; melodyName[c]="-"; paintMelody(c); }
     });
     controls.addView(clearBtn);
     root.addView(controls);
@@ -117,7 +117,7 @@ public class MainActivity extends Activity {
         playTone(f);
         if(recording){
           melodyFreq[recPos]=f; melodyName[recPos]=n; paintMelody(recPos);
-          recPos=(recPos+1)%8;
+          recPos=(recPos+1)%STEPS;
         }
       });
       piano.addView(key);
@@ -142,8 +142,8 @@ public class MainActivity extends Activity {
       while(playing){
         for(int r=0;r<4;r++) if(grid[r][step]) playDrum(r);
         if(melodyFreq[step]>0) playTone(melodyFreq[step]);
-        step=(step+1)%8;
-        try{ Thread.sleep(60000L/bpm/2); }catch(Exception e){}
+        step=(step+1)%STEPS;
+        try{ Thread.sleep(60000L/bpm/4); }catch(Exception e){}
       }
       step=0;
     }).start();
@@ -168,11 +168,11 @@ public class MainActivity extends Activity {
       short[] buf=new short[len]; Random r=new Random();
       for(int i=0;i<len;i++){
         double t=(double)i/sr, env=Math.exp(-18*t), s=0;
-        if(type==0) s=Math.sin(2*Math.PI*(120-70*t)*t)*Math.exp(-10*t);
+        if(type==0) s=Math.tanh(2.5*Math.sin(2*Math.PI*(170-120*t)*t)*Math.exp(-7*t))+(t<0.008?(1-t/0.008)*0.6:0);
         if(type==1) s=(r.nextDouble()*2-1)*env+Math.sin(2*Math.PI*190*t)*env*0.5;
         if(type==2) s=(r.nextDouble()*2-1)*Math.exp(-60*t);
         if(type==3) s=(r.nextDouble()*2-1)*env*(0.5+0.5*Math.sin(2*Math.PI*25*t));
-        buf[i]=(short)(s*16000);
+        buf[i]=(short)(s*(type==0?29000:14000));
       }
       play(buf,sr);
     }).start();
