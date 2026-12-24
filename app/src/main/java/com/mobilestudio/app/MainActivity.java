@@ -76,6 +76,7 @@ public class MainActivity extends Activity {
     AudioTrack at=new AudioTrack(AudioManager.STREAM_MUSIC,sr,
       AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT,
       buf.length*2,AudioTrack.MODE_STATIC);
-    at.write(buf,0,buf.length); at.play();
+    at.write(buf,0,buf.length); at.play();    try{ Thread.sleep(buf.length*1000L/sr+150); }catch(Exception e){}
+    at.stop(); at.release();
   }
 }
