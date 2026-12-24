@@ -20,7 +20,7 @@ public class MainActivity extends Activity {
   String[] melodyName=new String[STEPS];
   String[] bassName=new String[STEPS];
   boolean playing=false, recording=false, bassMode=false;
-  int bpm=120, step=0, recPos=0, highlight=-1;
+  int bpm=120, step=0, recPos=0, highlight=-1, presetIndex=0;
   TextView bpmText;
 
   protected void onCreate(Bundle b){
@@ -100,27 +100,38 @@ public class MainActivity extends Activity {
     });
     root.addView(seek);
 
-    Button modeBtn=new Button(this); modeBtn.setText("INSTRUMENT: PIANO");
+    LinearLayout row2=new LinearLayout(this);
+    Button modeBtn=new Button(this); modeBtn.setText("INSTRUMENT: PIANO"); modeBtn.setTextSize(12);
+    modeBtn.setLayoutParams(new LinearLayout.LayoutParams(0,130,2));
     modeBtn.setOnClickListener(v->{
-      bassMode=!bassMode;
+      bassMode=!bassMode; recPos=0;
       modeBtn.setText(bassMode?"INSTRUMENT: BASS":"INSTRUMENT: PIANO");
     });
-    root.addView(modeBtn);
+    row2.addView(modeBtn);
+    Button presetBtn=new Button(this); presetBtn.setText("PRESET"); presetBtn.setTextSize(12);
+    presetBtn.setLayoutParams(new LinearLayout.LayoutParams(0,130,1));
+    presetBtn.setOnClickListener(v->{
+      applyPreset(presetIndex);
+      String[] names={"Afrobeat","Hip-Hop","House","Empty"};
+      Toast.makeText(this,names[presetIndex],Toast.LENGTH_SHORT).show();
+      presetIndex=(presetIndex+1)%4;
+    });
+    row2.addView(presetBtn);
+    root.addView(row2);
 
-    // black keys
     LinearLayout black=new LinearLayout(this);
     String[] bn={"C#","D#","","F#","G#","A#",""};
     double[] bf={277.18,311.13,0,369.99,415.30,466.16,0};
     for(int i=0;i<7;i++){
       if(bf[i]==0){
         TextView sp=new TextView(this);
-        sp.setLayoutParams(new LinearLayout.LayoutParams(0,220,1));
+        sp.setLayoutParams(new LinearLayout.LayoutParams(0,210,1));
         black.addView(sp);
       }else{
         final double f=bf[i]; final String n=bn[i];
         Button key=new Button(this); key.setText(n); key.setTextSize(12);
         key.setBackgroundColor(0xFF000000); key.setTextColor(0xFFFFFFFF);
-        key.setLayoutParams(new LinearLayout.LayoutParams(0,220,1));
+        key.setLayoutParams(new LinearLayout.LayoutParams(0,210,1));
         key.setOnClickListener(v->notePressed(f,n));
         black.addView(key);
       }
@@ -134,12 +145,25 @@ public class MainActivity extends Activity {
       final double f=freq[i]; final String n=notes[i];
       Button key=new Button(this); key.setText(notes[i]);
       key.setBackgroundColor(0xFFFFFFFF); key.setTextColor(0xFF000000);
-      key.setLayoutParams(new LinearLayout.LayoutParams(0,340,1));
+      key.setLayoutParams(new LinearLayout.LayoutParams(0,330,1));
       key.setOnClickListener(v->notePressed(f,n));
       piano.addView(key);
     }
     root.addView(piano);
     setContentView(root);
+  }
+
+  void applyPreset(int p){
+    String[][] presets={
+      {"1001001010010010","0000100000001000","1010101010101010","0000000000000000"},
+      {"1000001010000000","0000100000001000","1010101010101010","0000000000000000"},
+      {"1000100010001000","0000000000000000","0010001000100010","0000100000001000"},
+      {"0000000000000000","0000000000000000","0000000000000000","0000000000000000"}
+    };
+    for(int r=0;r<4;r++) for(int c=0;c<STEPS;c++){
+      grid[r][c]=presets[p][r].charAt(c)=='1'; paint(r,c);
+    }
+    save();
   }
 
   LinearLayout makeNoteRow(String label,int labelColor,Button[] rowCells,double[] freqs,String[] names){
@@ -244,7 +268,7 @@ public class MainActivity extends Activity {
   double toneSample(double freq,double t,boolean bass){
     double env=Math.exp(-3.0*t/0.5);
     double s=Math.sin(2*Math.PI*freq*t)+0.4*Math.sin(4*Math.PI*freq*t);
-    if(bass) s=Math.tanh(1.8*Math.sin(2*Math.PI*freq*t))*1.2;
+    if(bass){ env=Math.exp(-1.5*t/0.5); s=Math.tanh(2.2*Math.sin(2*Math.PI*freq*t)+0.8*Math.sin(4*Math.PI*freq*t))*1.4; }
     return s*env;
   }
   double drumSample(int type,double t){
@@ -303,15 +327,22 @@ public class MainActivity extends Activity {
           short s=(short)(Math.tanh(v)*30000);
           out.write(s&0xff); out.write((s>>8)&0xff);
         }
-        ContentValues cv=new ContentValues();
-        cv.put(MediaStore.Downloads.DISPLAY_NAME,"mobilestudio.wav");
-        cv.put(MediaStore.Downloads.MIME_TYPE,"audio/wav");
-        cv.put(MediaStore.Downloads.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS);
-        Uri uri=getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv);
-        OutputStream os=getContentResolver().openOutputStream(uri);
-        os.write(out.toByteArray()); os.close();
-        runOnUiThread(()->Toast.makeText(this,"Exported to Downloads/mobilestudio.wav",Toast.LENGTH_LONG).show());
-      }catch(Exception e){
+        File file=new File(getExternalFilesDir(Environment.DIRECTORY_MUSIC),"mobilestudio.wav");
+        FileOutputStream fos=new FileOutputStream(file);
+        fos.write(out.toByteArray()); fos.close();
+        if(Build.VERSION.SDK_INT>=29){
+          ContentValues cv=new ContentValues();
+          cv.put(MediaStore.Downloads.DISPLAY_NAME,"mobilestudio.wav");
+          cv.put(MediaStore.Downloads.MIME_TYPE,"audio/wav");
+          cv.put(MediaStore.Downloads.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS);
+          Uri uri=getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv);
+          if(uri!=null){
+            OutputStream os=getContentResolver().openOutputStream(uri);
+            os.write(out.toByteArray()); os.close();
+          }
+        }
+        runOnUiThread(()->Toast.makeText(this,"Exported: "+file.getAbsolutePath(),Toast.LENGTH_LONG).show());
+      }catch(Throwable e){
         runOnUiThread(()->Toast.makeText(this,"Export failed: "+e.getMessage(),Toast.LENGTH_LONG).show());
       }
     }).start();
