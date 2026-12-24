@@ -1,26 +1,31 @@
 package com.mobilestudio.app;
 import android.app.Activity;
-import android.content.SharedPreferences;
+import android.content.*;
 import android.media.*;
-import android.os.Bundle;
+import android.net.Uri;
+import android.os.*;
+import android.provider.MediaStore;
 import android.view.Gravity;
 import android.widget.*;
-import java.util.Random;
+import java.io.*;
 
 public class MainActivity extends Activity {
   static final int STEPS=16;
   boolean[][] grid=new boolean[4][STEPS];
   Button[][] cells=new Button[4][STEPS];
   Button[] melodyCells=new Button[STEPS];
+  Button[] bassCells=new Button[STEPS];
   double[] melodyFreq=new double[STEPS];
+  double[] bassFreq=new double[STEPS];
   String[] melodyName=new String[STEPS];
-  boolean playing=false, recording=false;
+  String[] bassName=new String[STEPS];
+  boolean playing=false, recording=false, bassMode=false;
   int bpm=120, step=0, recPos=0, highlight=-1;
   TextView bpmText;
 
   protected void onCreate(Bundle b){
     super.onCreate(b);
-    for(int i=0;i<STEPS;i++) melodyName[i]="-";
+    for(int i=0;i<STEPS;i++){ melodyName[i]="-"; bassName[i]="-"; }
     load();
     LinearLayout root=new LinearLayout(this);
     root.setOrientation(LinearLayout.VERTICAL);
@@ -28,7 +33,7 @@ public class MainActivity extends Activity {
     root.setBackgroundColor(0xFF101014);
     TextView title=new TextView(this);
     title.setText("MOBILE STUDIO");
-    title.setTextSize(26); title.setTextColor(0xFFFFFFFF);
+    title.setTextSize(24); title.setTextColor(0xFFFFFFFF);
     title.setGravity(Gravity.CENTER); root.addView(title);
 
     String[] dn={"KICK","SNARE","HAT","CLAP"};
@@ -36,12 +41,12 @@ public class MainActivity extends Activity {
       LinearLayout row=new LinearLayout(this);
       TextView label=new TextView(this);
       label.setText(dn[r]); label.setTextColor(0xFFFFFFFF); label.setTextSize(11);
-      label.setLayoutParams(new LinearLayout.LayoutParams(105,120));
+      label.setLayoutParams(new LinearLayout.LayoutParams(105,105));
       row.addView(label);
       for(int c=0;c<STEPS;c++){
         final int rr=r, cc=c;
         Button btn=new Button(this); btn.setTextSize(10); btn.setPadding(0,0,0,0);
-        btn.setLayoutParams(new LinearLayout.LayoutParams(0,120,1));
+        btn.setLayoutParams(new LinearLayout.LayoutParams(0,105,1));
         cells[r][c]=btn; paint(r,c);
         btn.setOnClickListener(v->{ grid[rr][cc]=!grid[rr][cc]; paint(rr,cc); save(); if(grid[rr][cc]) playDrum(rr); });
         row.addView(btn);
@@ -49,48 +54,38 @@ public class MainActivity extends Activity {
       root.addView(row);
     }
 
-    LinearLayout mrow=new LinearLayout(this);
-    TextView mlabel=new TextView(this);
-    mlabel.setText("MELODY"); mlabel.setTextColor(0xFFFFD54F); mlabel.setTextSize(11);
-    mlabel.setLayoutParams(new LinearLayout.LayoutParams(105,120));
-    mrow.addView(mlabel);
-    for(int c=0;c<STEPS;c++){
-      final int cc=c;
-      Button btn=new Button(this); btn.setTextSize(11); btn.setPadding(0,0,0,0);
-      btn.setLayoutParams(new LinearLayout.LayoutParams(0,120,1));
-      melodyCells[c]=btn; paintMelody(c);
-      btn.setOnClickListener(v->{ melodyFreq[cc]=0; melodyName[cc]="-"; paintMelody(cc); save(); });
-      mrow.addView(btn);
-    }
-    root.addView(mrow);
+    root.addView(makeNoteRow("MELODY",0xFFFFD54F,melodyCells,melodyFreq,melodyName));
+    root.addView(makeNoteRow("BASS",0xFF80DEEA,bassCells,bassFreq,bassName));
 
     LinearLayout controls=new LinearLayout(this);
-    Button playBtn=new Button(this); playBtn.setText("PLAY");
-    playBtn.setLayoutParams(new LinearLayout.LayoutParams(0,150,1));
-    playBtn.setOnClickListener(v->{
-      playing=!playing;
-      playBtn.setText(playing?"STOP":"PLAY");
-      if(playing) startLoop();
-    });
+    Button playBtn=new Button(this); playBtn.setText("PLAY"); playBtn.setTextSize(12);
+    playBtn.setLayoutParams(new LinearLayout.LayoutParams(0,140,1));
+    playBtn.setOnClickListener(v->{ playing=!playing; playBtn.setText(playing?"STOP":"PLAY"); if(playing) startLoop(); });
     controls.addView(playBtn);
-    Button recBtn=new Button(this); recBtn.setText("REC");
-    recBtn.setLayoutParams(new LinearLayout.LayoutParams(0,150,1));
+    Button recBtn=new Button(this); recBtn.setText("REC"); recBtn.setTextSize(12);
+    recBtn.setLayoutParams(new LinearLayout.LayoutParams(0,140,1));
     recBtn.setOnClickListener(v->{
-      recording=!recording;
-      if(recording) recPos=0;
+      recording=!recording; if(recording) recPos=0;
       recBtn.setText(recording?"REC ●":"REC");
       recBtn.setBackgroundColor(recording?0xFFD32F2F:0xFF2A2A32);
       recBtn.setTextColor(0xFFFFFFFF);
     });
     controls.addView(recBtn);
-    Button clearBtn=new Button(this); clearBtn.setText("CLEAR");
-    clearBtn.setLayoutParams(new LinearLayout.LayoutParams(0,150,1));
+    Button clearBtn=new Button(this); clearBtn.setText("CLEAR"); clearBtn.setTextSize(12);
+    clearBtn.setLayoutParams(new LinearLayout.LayoutParams(0,140,1));
     clearBtn.setOnClickListener(v->{
       for(int r=0;r<4;r++) for(int c=0;c<STEPS;c++){ grid[r][c]=false; paint(r,c); }
-      for(int c=0;c<STEPS;c++){ melodyFreq[c]=0; melodyName[c]="-"; paintMelody(c); }
+      for(int c=0;c<STEPS;c++){
+        melodyFreq[c]=0; melodyName[c]="-"; paintNote(melodyCells,melodyFreq,melodyName,c,0xFFFF8F00);
+        bassFreq[c]=0; bassName[c]="-"; paintNote(bassCells,bassFreq,bassName,c,0xFF00838F);
+      }
       save();
     });
     controls.addView(clearBtn);
+    Button exportBtn=new Button(this); exportBtn.setText("EXPORT"); exportBtn.setTextSize(12);
+    exportBtn.setLayoutParams(new LinearLayout.LayoutParams(0,140,1));
+    exportBtn.setOnClickListener(v->exportWav());
+    controls.addView(exportBtn);
     root.addView(controls);
 
     bpmText=new TextView(this);
@@ -105,53 +100,107 @@ public class MainActivity extends Activity {
     });
     root.addView(seek);
 
+    Button modeBtn=new Button(this); modeBtn.setText("INSTRUMENT: PIANO");
+    modeBtn.setOnClickListener(v->{
+      bassMode=!bassMode;
+      modeBtn.setText(bassMode?"INSTRUMENT: BASS":"INSTRUMENT: PIANO");
+    });
+    root.addView(modeBtn);
+
+    // black keys
+    LinearLayout black=new LinearLayout(this);
+    String[] bn={"C#","D#","","F#","G#","A#",""};
+    double[] bf={277.18,311.13,0,369.99,415.30,466.16,0};
+    for(int i=0;i<7;i++){
+      if(bf[i]==0){
+        TextView sp=new TextView(this);
+        sp.setLayoutParams(new LinearLayout.LayoutParams(0,220,1));
+        black.addView(sp);
+      }else{
+        final double f=bf[i]; final String n=bn[i];
+        Button key=new Button(this); key.setText(n); key.setTextSize(12);
+        key.setBackgroundColor(0xFF000000); key.setTextColor(0xFFFFFFFF);
+        key.setLayoutParams(new LinearLayout.LayoutParams(0,220,1));
+        key.setOnClickListener(v->notePressed(f,n));
+        black.addView(key);
+      }
+    }
+    root.addView(black);
+
     LinearLayout piano=new LinearLayout(this);
     String[] notes={"C","D","E","F","G","A","B","C"};
     double[] freq={261.63,293.66,329.63,349.23,392,440,493.88,523.25};
     for(int i=0;i<8;i++){
       final double f=freq[i]; final String n=notes[i];
       Button key=new Button(this); key.setText(notes[i]);
-      key.setLayoutParams(new LinearLayout.LayoutParams(0,380,1));
-      key.setOnClickListener(v->{
-        playTone(f);
-        if(recording){
-          melodyFreq[recPos]=f; melodyName[recPos]=n; paintMelody(recPos); save();
-          recPos=(recPos+1)%STEPS;
-        }
-      });
+      key.setBackgroundColor(0xFFFFFFFF); key.setTextColor(0xFF000000);
+      key.setLayoutParams(new LinearLayout.LayoutParams(0,340,1));
+      key.setOnClickListener(v->notePressed(f,n));
       piano.addView(key);
     }
     root.addView(piano);
     setContentView(root);
   }
 
+  LinearLayout makeNoteRow(String label,int labelColor,Button[] rowCells,double[] freqs,String[] names){
+    LinearLayout row=new LinearLayout(this);
+    TextView tv=new TextView(this);
+    tv.setText(label); tv.setTextColor(labelColor); tv.setTextSize(11);
+    tv.setLayoutParams(new LinearLayout.LayoutParams(105,105));
+    row.addView(tv);
+    int col=label.equals("BASS")?0xFF00838F:0xFFFF8F00;
+    for(int c=0;c<STEPS;c++){
+      final int cc=c;
+      Button btn=new Button(this); btn.setTextSize(10); btn.setPadding(0,0,0,0);
+      btn.setLayoutParams(new LinearLayout.LayoutParams(0,105,1));
+      rowCells[c]=btn; paintNote(rowCells,freqs,names,c,col);
+      btn.setOnClickListener(v->{ freqs[cc]=0; names[cc]="-"; paintNote(rowCells,freqs,names,cc,col); save(); });
+      row.addView(btn);
+    }
+    return row;
+  }
+
+  void notePressed(double f,String n){
+    double useF=bassMode?f/2:f;
+    playTone(useF,bassMode);
+    if(recording){
+      if(bassMode){ bassFreq[recPos]=useF; bassName[recPos]=n; paintNote(bassCells,bassFreq,bassName,recPos,0xFF00838F); }
+      else{ melodyFreq[recPos]=useF; melodyName[recPos]=n; paintNote(melodyCells,melodyFreq,melodyName,recPos,0xFFFF8F00); }
+      save(); recPos=(recPos+1)%STEPS;
+    }
+  }
+
   void save(){
-    SharedPreferences p=getSharedPreferences("studio",MODE_PRIVATE);
     StringBuilder g=new StringBuilder();
     for(int r=0;r<4;r++) for(int c=0;c<STEPS;c++) g.append(grid[r][c]?'1':'0');
-    StringBuilder m=new StringBuilder(), n=new StringBuilder();
-    for(int c=0;c<STEPS;c++){ m.append(melodyFreq[c]).append(","); n.append(melodyName[c]).append(","); }
-    p.edit().putString("grid",g.toString()).putString("melody",m.toString())
-      .putString("names",n.toString()).putInt("bpm",bpm).apply();
+    getSharedPreferences("studio",MODE_PRIVATE).edit()
+      .putString("grid",g.toString())
+      .putString("melody",joinD(melodyFreq)).putString("names",joinS(melodyName))
+      .putString("bass",joinD(bassFreq)).putString("bassNames",joinS(bassName))
+      .putInt("bpm",bpm).apply();
   }
+  String joinD(double[] a){ StringBuilder s=new StringBuilder(); for(double v:a) s.append(v).append(","); return s.toString(); }
+  String joinS(String[] a){ StringBuilder s=new StringBuilder(); for(String v:a) s.append(v).append(","); return s.toString(); }
 
   void load(){
     SharedPreferences p=getSharedPreferences("studio",MODE_PRIVATE);
     bpm=p.getInt("bpm",120);
     String g=p.getString("grid",null);
     if(g==null || g.length()<64){
-      grid[0][0]=grid[0][8]=true;
-      grid[1][4]=grid[1][12]=true;
+      grid[0][0]=grid[0][8]=true; grid[1][4]=grid[1][12]=true;
       for(int i=0;i<STEPS;i+=2) grid[2][i]=true;
       return;
     }
     int k=0;
     for(int r=0;r<4;r++) for(int c=0;c<STEPS;c++) grid[r][c]=g.charAt(k++)=='1';
-    String[] m=p.getString("melody","").split(",");
-    String[] n=p.getString("names","").split(",");
+    loadNotes(p.getString("melody",""),p.getString("names",""),melodyFreq,melodyName);
+    loadNotes(p.getString("bass",""),p.getString("bassNames",""),bassFreq,bassName);
+  }
+  void loadNotes(String ms,String ns,double[] freqs,String[] names){
+    String[] m=ms.split(","), n=ns.split(",");
     for(int c=0;c<STEPS && c<m.length;c++){
-      try{ melodyFreq[c]=Double.parseDouble(m[c]); }catch(Exception e){}
-      if(c<n.length && n[c].length()>0) melodyName[c]=n[c];
+      try{ freqs[c]=Double.parseDouble(m[c]); }catch(Exception e){}
+      if(c<n.length && n[c].length()>0) names[c]=n[c];
     }
   }
 
@@ -159,20 +208,20 @@ public class MainActivity extends Activity {
     cells[r][c].setText(grid[r][c]?"●":"○");
     int col=grid[r][c]?0xFF00C853:0xFF2A2A32;
     if(c==highlight) col=grid[r][c]?0xFFB9F6CA:0xFF757575;
-    cells[r][c].setBackgroundColor(col);
-    cells[r][c].setTextColor(0xFFFFFFFF);
+    cells[r][c].setBackgroundColor(col); cells[r][c].setTextColor(0xFFFFFFFF);
   }
-  void paintMelody(int c){
-    melodyCells[c].setText(melodyName[c]);
-    int col=melodyFreq[c]>0?0xFFFF8F00:0xFF2A2A32;
-    if(c==highlight) col=melodyFreq[c]>0?0xFFFFE082:0xFF757575;
-    melodyCells[c].setBackgroundColor(col);
-    melodyCells[c].setTextColor(0xFFFFFFFF);
+  void paintNote(Button[] rowCells,double[] freqs,String[] names,int c,int activeCol){
+    if(rowCells[c]==null) return;
+    rowCells[c].setText(names[c]);
+    int col=freqs[c]>0?activeCol:0xFF2A2A32;
+    if(c==highlight) col=freqs[c]>0?0xFFFFE082:0xFF757575;
+    rowCells[c].setBackgroundColor(col); rowCells[c].setTextColor(0xFFFFFFFF);
   }
   void paintColumn(int c){
     if(c<0) return;
     for(int r=0;r<4;r++) paint(r,c);
-    paintMelody(c);
+    paintNote(melodyCells,melodyFreq,melodyName,c,0xFFFF8F00);
+    paintNote(bassCells,bassFreq,bassName,c,0xFF00838F);
   }
 
   void startLoop(){
@@ -182,7 +231,8 @@ public class MainActivity extends Activity {
         highlight=cur;
         runOnUiThread(()->{ paintColumn(prev); paintColumn(cur); });
         for(int r=0;r<4;r++) if(grid[r][step]) playDrum(r);
-        if(melodyFreq[step]>0) playTone(melodyFreq[step]);
+        if(melodyFreq[step]>0) playTone(melodyFreq[step],false);
+        if(bassFreq[step]>0) playTone(bassFreq[step],true);
         step=(step+1)%STEPS;
         try{ Thread.sleep(60000L/bpm/4); }catch(Exception e){}
       }
@@ -191,35 +241,35 @@ public class MainActivity extends Activity {
     }).start();
   }
 
-  void playTone(double freq){
+  double toneSample(double freq,double t,boolean bass){
+    double env=Math.exp(-3.0*t/0.5);
+    double s=Math.sin(2*Math.PI*freq*t)+0.4*Math.sin(4*Math.PI*freq*t);
+    if(bass) s=Math.tanh(1.8*Math.sin(2*Math.PI*freq*t))*1.2;
+    return s*env;
+  }
+  double drumSample(int type,double t){
+    double env=Math.exp(-18*t), s=0;
+    if(type==0) s=Math.tanh(2.5*Math.sin(2*Math.PI*(170-120*t)*t)*Math.exp(-7*t))+(t<0.008?(1-t/0.008)*0.6:0);
+    if(type==1) s=(Math.random()*2-1)*env+Math.sin(2*Math.PI*190*t)*env*0.5;
+    if(type==2) s=(Math.random()*2-1)*Math.exp(-60*t);
+    if(type==3) s=(Math.random()*2-1)*env*(0.5+0.5*Math.sin(2*Math.PI*25*t));
+    return s*(type==0?1.8:0.9);
+  }
+
+  void playTone(double freq,boolean bass){
     new Thread(()->{
-      int sr=44100, len=sr/2;
-      short[] buf=new short[len];
-      for(int i=0;i<len;i++){
-        double env=Math.exp(-3.0*i/len);
-        double s=Math.sin(2*Math.PI*freq*i/sr)+0.4*Math.sin(4*Math.PI*freq*i/sr);
-        buf[i]=(short)(s*env*12000);
-      }
+      int sr=44100, len=sr/2; short[] buf=new short[len];
+      for(int i=0;i<len;i++) buf[i]=(short)(toneSample(freq,(double)i/sr,bass)*12000);
       play(buf,sr);
     }).start();
   }
-
   void playDrum(int type){
     new Thread(()->{
-      int sr=44100, len=sr/2;
-      short[] buf=new short[len]; Random r=new Random();
-      for(int i=0;i<len;i++){
-        double t=(double)i/sr, env=Math.exp(-18*t), s=0;
-        if(type==0) s=Math.tanh(2.5*Math.sin(2*Math.PI*(170-120*t)*t)*Math.exp(-7*t))+(t<0.008?(1-t/0.008)*0.6:0);
-        if(type==1) s=(r.nextDouble()*2-1)*env+Math.sin(2*Math.PI*190*t)*env*0.5;
-        if(type==2) s=(r.nextDouble()*2-1)*Math.exp(-60*t);
-        if(type==3) s=(r.nextDouble()*2-1)*env*(0.5+0.5*Math.sin(2*Math.PI*25*t));
-        buf[i]=(short)(s*(type==0?29000:14000));
-      }
+      int sr=44100, len=sr/2; short[] buf=new short[len];
+      for(int i=0;i<len;i++) buf[i]=(short)(drumSample(type,(double)i/sr)*16000);
       play(buf,sr);
     }).start();
   }
-
   void play(short[] buf,int sr){
     AudioTrack at=new AudioTrack(AudioManager.STREAM_MUSIC,sr,
       AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT,
@@ -228,4 +278,52 @@ public class MainActivity extends Activity {
     try{ Thread.sleep(buf.length*1000L/sr+150); }catch(Exception e){}
     at.stop(); at.release();
   }
+
+  void exportWav(){
+    new Thread(()->{
+      try{
+        int sr=44100, loops=2;
+        double stepDur=60.0/bpm/4;
+        int total=(int)(sr*stepDur*STEPS*loops)+sr/2;
+        double[] mix=new double[total];
+        for(int loop=0;loop<loops;loop++){
+          for(int s=0;s<STEPS;s++){
+            int start=(int)(sr*stepDur*(loop*STEPS+s));
+            for(int r=0;r<4;r++) if(grid[r][s])
+              for(int i=0;i<sr/2 && start+i<total;i++) mix[start+i]+=drumSample(r,(double)i/sr)*0.55;
+            if(melodyFreq[s]>0)
+              for(int i=0;i<sr/2 && start+i<total;i++) mix[start+i]+=toneSample(melodyFreq[s],(double)i/sr,false)*0.45;
+            if(bassFreq[s]>0)
+              for(int i=0;i<sr/2 && start+i<total;i++) mix[start+i]+=toneSample(bassFreq[s],(double)i/sr,true)*0.5;
+          }
+        }
+        ByteArrayOutputStream out=new ByteArrayOutputStream();
+        writeWavHeader(out,sr,total);
+        for(double v:mix){
+          short s=(short)(Math.tanh(v)*30000);
+          out.write(s&0xff); out.write((s>>8)&0xff);
+        }
+        ContentValues cv=new ContentValues();
+        cv.put(MediaStore.Downloads.DISPLAY_NAME,"mobilestudio.wav");
+        cv.put(MediaStore.Downloads.MIME_TYPE,"audio/wav");
+        cv.put(MediaStore.Downloads.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS);
+        Uri uri=getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv);
+        OutputStream os=getContentResolver().openOutputStream(uri);
+        os.write(out.toByteArray()); os.close();
+        runOnUiThread(()->Toast.makeText(this,"Exported to Downloads/mobilestudio.wav",Toast.LENGTH_LONG).show());
+      }catch(Exception e){
+        runOnUiThread(()->Toast.makeText(this,"Export failed: "+e.getMessage(),Toast.LENGTH_LONG).show());
+      }
+    }).start();
+  }
+
+  void writeWavHeader(ByteArrayOutputStream o,int sr,int samples) throws Exception{
+    int data=samples*2;
+    o.write("RIFF".getBytes()); writeInt(o,36+data); o.write("WAVE".getBytes());
+    o.write("fmt ".getBytes()); writeInt(o,16); writeShort(o,1); writeShort(o,1);
+    writeInt(o,sr); writeInt(o,sr*2); writeShort(o,2); writeShort(o,16);
+    o.write("data".getBytes()); writeInt(o,data);
+  }
+  void writeInt(ByteArrayOutputStream o,int v){ o.write(v&0xff); o.write((v>>8)&0xff); o.write((v>>16)&0xff); o.write((v>>24)&0xff); }
+  void writeShort(ByteArrayOutputStream o,int v){ o.write(v&0xff); o.write((v>>8)&0xff); }
 }
