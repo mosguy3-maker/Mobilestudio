@@ -8,6 +8,8 @@ import android.provider.MediaStore;
 import android.view.Gravity;
 import android.widget.*;
 import java.io.*;
+import java.util.*;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 public class MainActivity extends Activity {
   static final int STEPS=16;
@@ -20,17 +22,63 @@ public class MainActivity extends Activity {
   String[] melodyName=new String[STEPS];
   String[] bassName=new String[STEPS];
   boolean playing=false, recording=false, bassMode=false;
-  int bpm=120, step=0, recPos=0, highlight=-1, presetIndex=0;
+  int bpm=120, step=0, recMelody=0, recBass=0, highlight=-1, presetIndex=0;
   TextView bpmText;
+  LinearLayout keyboardHolder;
+
+  static class Voice{ float[] data; int pos=0; Voice(float[] d){data=d;} }
+  CopyOnWriteArrayList<Voice> voices=new CopyOnWriteArrayList<>();
+  HashMap<String,float[]> cache=new HashMap<>();
+
+  void startAudioEngine(){
+    new Thread(()->{
+      int sr=44100;
+      int min=AudioTrack.getMinBufferSize(sr,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT);
+      AudioTrack at=new AudioTrack(AudioManager.STREAM_MUSIC,sr,
+        AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT,
+        Math.max(min,8192),AudioTrack.MODE_STREAM);
+      at.play();
+      short[] out=new short[1024];
+      while(true){
+        for(int i=0;i<out.length;i++){
+          double mix=0;
+          for(Voice v:voices) if(v.pos<v.data.length) mix+=v.data[v.pos];
+          out[i]=(short)(Math.tanh(mix)*28000);
+          for(Voice v:voices) v.pos++;
+        }
+        for(Voice v:voices) if(v.pos>=v.data.length) voices.remove(v);
+        at.write(out,0,out.length);
+      }
+    }).start();
+  }
+  float[] toneBuffer(double freq,boolean bass){
+    String key="t"+freq+bass;
+    if(cache.containsKey(key)) return cache.get(key);
+    int sr=44100,len=sr/2; float[] buf=new float[len];
+    for(int i=0;i<len;i++) buf[i]=(float)(toneSample(freq,(double)i/sr,bass)*0.45);
+    cache.put(key,buf); return buf;
+  }
+  float[] drumBuffer(int type){
+    String key="d"+type;
+    if(cache.containsKey(key)) return cache.get(key);
+    int sr=44100,len=sr/2; float[] buf=new float[len];
+    for(int i=0;i<len;i++) buf[i]=(float)(drumSample(type,(double)i/sr)*0.55);
+    cache.put(key,buf); return buf;
+  }
+  void playTone(double freq,boolean bass){ voices.add(new Voice(toneBuffer(freq,bass))); }
+  void playDrum(int type){ voices.add(new Voice(drumBuffer(type))); }
 
   protected void onCreate(Bundle b){
     super.onCreate(b);
+    startAudioEngine();
     for(int i=0;i<STEPS;i++){ melodyName[i]="-"; bassName[i]="-"; }
     load();
+    ScrollView scroll=new ScrollView(this);
     LinearLayout root=new LinearLayout(this);
     root.setOrientation(LinearLayout.VERTICAL);
     root.setPadding(16,16,16,16);
     root.setBackgroundColor(0xFF101014);
+    scroll.addView(root);
     TextView title=new TextView(this);
     title.setText("MOBILE STUDIO");
     title.setTextSize(24); title.setTextColor(0xFFFFFFFF);
@@ -41,12 +89,12 @@ public class MainActivity extends Activity {
       LinearLayout row=new LinearLayout(this);
       TextView label=new TextView(this);
       label.setText(dn[r]); label.setTextColor(0xFFFFFFFF); label.setTextSize(11);
-      label.setLayoutParams(new LinearLayout.LayoutParams(105,105));
+      label.setLayoutParams(new LinearLayout.LayoutParams(105,85));
       row.addView(label);
       for(int c=0;c<STEPS;c++){
         final int rr=r, cc=c;
         Button btn=new Button(this); btn.setTextSize(10); btn.setPadding(0,0,0,0);
-        btn.setLayoutParams(new LinearLayout.LayoutParams(0,105,1));
+        btn.setLayoutParams(new LinearLayout.LayoutParams(0,85,1));
         cells[r][c]=btn; paint(r,c);
         btn.setOnClickListener(v->{ grid[rr][cc]=!grid[rr][cc]; paint(rr,cc); save(); if(grid[rr][cc]) playDrum(rr); });
         row.addView(btn);
@@ -59,20 +107,20 @@ public class MainActivity extends Activity {
 
     LinearLayout controls=new LinearLayout(this);
     Button playBtn=new Button(this); playBtn.setText("PLAY"); playBtn.setTextSize(12);
-    playBtn.setLayoutParams(new LinearLayout.LayoutParams(0,140,1));
+    playBtn.setLayoutParams(new LinearLayout.LayoutParams(0,110,1));
     playBtn.setOnClickListener(v->{ playing=!playing; playBtn.setText(playing?"STOP":"PLAY"); if(playing) startLoop(); });
     controls.addView(playBtn);
     Button recBtn=new Button(this); recBtn.setText("REC"); recBtn.setTextSize(12);
-    recBtn.setLayoutParams(new LinearLayout.LayoutParams(0,140,1));
+    recBtn.setLayoutParams(new LinearLayout.LayoutParams(0,110,1));
     recBtn.setOnClickListener(v->{
-      recording=!recording; if(recording) recPos=0;
+      recording=!recording; if(recording){ recMelody=0; recBass=0; }
       recBtn.setText(recording?"REC ●":"REC");
       recBtn.setBackgroundColor(recording?0xFFD32F2F:0xFF2A2A32);
       recBtn.setTextColor(0xFFFFFFFF);
     });
     controls.addView(recBtn);
     Button clearBtn=new Button(this); clearBtn.setText("CLEAR"); clearBtn.setTextSize(12);
-    clearBtn.setLayoutParams(new LinearLayout.LayoutParams(0,140,1));
+    clearBtn.setLayoutParams(new LinearLayout.LayoutParams(0,110,1));
     clearBtn.setOnClickListener(v->{
       for(int r=0;r<4;r++) for(int c=0;c<STEPS;c++){ grid[r][c]=false; paint(r,c); }
       for(int c=0;c<STEPS;c++){
@@ -83,9 +131,18 @@ public class MainActivity extends Activity {
     });
     controls.addView(clearBtn);
     Button exportBtn=new Button(this); exportBtn.setText("EXPORT"); exportBtn.setTextSize(12);
-    exportBtn.setLayoutParams(new LinearLayout.LayoutParams(0,140,1));
+    exportBtn.setLayoutParams(new LinearLayout.LayoutParams(0,110,1));
     exportBtn.setOnClickListener(v->exportWav());
     controls.addView(exportBtn);
+    Button presetBtn=new Button(this); presetBtn.setText("PRESET"); presetBtn.setTextSize(12);
+    presetBtn.setLayoutParams(new LinearLayout.LayoutParams(0,110,1));
+    presetBtn.setOnClickListener(v->{
+      applyPreset(presetIndex);
+      String[] names={"Afrobeat","Hip-Hop","House","Empty"};
+      Toast.makeText(this,names[presetIndex],Toast.LENGTH_SHORT).show();
+      presetIndex=(presetIndex+1)%4;
+    });
+    controls.addView(presetBtn);
     root.addView(controls);
 
     bpmText=new TextView(this);
@@ -100,57 +157,45 @@ public class MainActivity extends Activity {
     });
     root.addView(seek);
 
-    LinearLayout row2=new LinearLayout(this);
-    Button modeBtn=new Button(this); modeBtn.setText("INSTRUMENT: PIANO"); modeBtn.setTextSize(12);
-    modeBtn.setLayoutParams(new LinearLayout.LayoutParams(0,130,2));
+    Button modeBtn=new Button(this); modeBtn.setText("INSTRUMENT: PIANO");
     modeBtn.setOnClickListener(v->{
-      bassMode=!bassMode; recPos=0;
+      bassMode=!bassMode;
       modeBtn.setText(bassMode?"INSTRUMENT: BASS":"INSTRUMENT: PIANO");
+      showKeyboard();
     });
-    row2.addView(modeBtn);
-    Button presetBtn=new Button(this); presetBtn.setText("PRESET"); presetBtn.setTextSize(12);
-    presetBtn.setLayoutParams(new LinearLayout.LayoutParams(0,130,1));
-    presetBtn.setOnClickListener(v->{
-      applyPreset(presetIndex);
-      String[] names={"Afrobeat","Hip-Hop","House","Empty"};
-      Toast.makeText(this,names[presetIndex],Toast.LENGTH_SHORT).show();
-      presetIndex=(presetIndex+1)%4;
-    });
-    row2.addView(presetBtn);
-    root.addView(row2);
+    root.addView(modeBtn);
 
-    LinearLayout black=new LinearLayout(this);
-    String[] bn={"C#","D#","","F#","G#","A#",""};
-    double[] bf={277.18,311.13,0,369.99,415.30,466.16,0};
-    for(int i=0;i<7;i++){
-      if(bf[i]==0){
-        TextView sp=new TextView(this);
-        sp.setLayoutParams(new LinearLayout.LayoutParams(0,210,1));
-        black.addView(sp);
-      }else{
-        final double f=bf[i]; final String n=bn[i];
-        Button key=new Button(this); key.setText(n); key.setTextSize(12);
-        key.setBackgroundColor(0xFF000000); key.setTextColor(0xFFFFFFFF);
-        key.setLayoutParams(new LinearLayout.LayoutParams(0,210,1));
-        key.setOnClickListener(v->notePressed(f,n));
-        black.addView(key);
-      }
-    }
-    root.addView(black);
+    keyboardHolder=new LinearLayout(this);
+    keyboardHolder.setOrientation(LinearLayout.VERTICAL);
+    root.addView(keyboardHolder);
+    showKeyboard();
 
-    LinearLayout piano=new LinearLayout(this);
+    setContentView(scroll);
+  }
+
+  void showKeyboard(){
+    keyboardHolder.removeAllViews();
+    TextView label=new TextView(this);
+    label.setText(bassMode?"BASS KEYS":"PIANO KEYS");
+    label.setTextColor(bassMode?0xFF80DEEA:0xFFFFD54F);
+    label.setGravity(Gravity.CENTER);
+    keyboardHolder.addView(label);
+    LinearLayout row=new LinearLayout(this);
     String[] notes={"C","D","E","F","G","A","B","C"};
     double[] freq={261.63,293.66,329.63,349.23,392,440,493.88,523.25};
     for(int i=0;i<8;i++){
       final double f=freq[i]; final String n=notes[i];
       Button key=new Button(this); key.setText(notes[i]);
-      key.setBackgroundColor(0xFFFFFFFF); key.setTextColor(0xFF000000);
-      key.setLayoutParams(new LinearLayout.LayoutParams(0,330,1));
-      key.setOnClickListener(v->notePressed(f,n));
-      piano.addView(key);
+      if(bassMode){
+        key.setBackgroundColor(0xFF263238);
+        key.setTextColor(0xFF80DEEA);
+      }
+      // piano keys keep old grey style from first versions
+      key.setLayoutParams(new LinearLayout.LayoutParams(0,420,1));
+      key.setOnClickListener(v->notePressed(f,n,bassMode));
+      row.addView(key);
     }
-    root.addView(piano);
-    setContentView(root);
+    keyboardHolder.addView(row);
   }
 
   void applyPreset(int p){
@@ -170,13 +215,13 @@ public class MainActivity extends Activity {
     LinearLayout row=new LinearLayout(this);
     TextView tv=new TextView(this);
     tv.setText(label); tv.setTextColor(labelColor); tv.setTextSize(11);
-    tv.setLayoutParams(new LinearLayout.LayoutParams(105,105));
+    tv.setLayoutParams(new LinearLayout.LayoutParams(105,85));
     row.addView(tv);
     int col=label.equals("BASS")?0xFF00838F:0xFFFF8F00;
     for(int c=0;c<STEPS;c++){
       final int cc=c;
       Button btn=new Button(this); btn.setTextSize(10); btn.setPadding(0,0,0,0);
-      btn.setLayoutParams(new LinearLayout.LayoutParams(0,105,1));
+      btn.setLayoutParams(new LinearLayout.LayoutParams(0,85,1));
       rowCells[c]=btn; paintNote(rowCells,freqs,names,c,col);
       btn.setOnClickListener(v->{ freqs[cc]=0; names[cc]="-"; paintNote(rowCells,freqs,names,cc,col); save(); });
       row.addView(btn);
@@ -184,13 +229,20 @@ public class MainActivity extends Activity {
     return row;
   }
 
-  void notePressed(double f,String n){
-    double useF=bassMode?f/2:f;
-    playTone(useF,bassMode);
+  void notePressed(double f,String n,boolean bass){
+    double useF=bass?f/2:f;
+    playTone(useF,bass);
     if(recording){
-      if(bassMode){ bassFreq[recPos]=useF; bassName[recPos]=n; paintNote(bassCells,bassFreq,bassName,recPos,0xFF00838F); }
-      else{ melodyFreq[recPos]=useF; melodyName[recPos]=n; paintNote(melodyCells,melodyFreq,melodyName,recPos,0xFFFF8F00); }
-      save(); recPos=(recPos+1)%STEPS;
+      if(bass){
+        bassFreq[recBass]=useF; bassName[recBass]=n;
+        paintNote(bassCells,bassFreq,bassName,recBass,0xFF00838F);
+        recBass=(recBass+1)%STEPS;
+      }else{
+        melodyFreq[recMelody]=useF; melodyName[recMelody]=n;
+        paintNote(melodyCells,melodyFreq,melodyName,recMelody,0xFFFF8F00);
+        recMelody=(recMelody+1)%STEPS;
+      }
+      save();
     }
   }
 
@@ -278,29 +330,6 @@ public class MainActivity extends Activity {
     if(type==2) s=(Math.random()*2-1)*Math.exp(-60*t);
     if(type==3) s=(Math.random()*2-1)*env*(0.5+0.5*Math.sin(2*Math.PI*25*t));
     return s*(type==0?1.8:0.9);
-  }
-
-  void playTone(double freq,boolean bass){
-    new Thread(()->{
-      int sr=44100, len=sr/2; short[] buf=new short[len];
-      for(int i=0;i<len;i++) buf[i]=(short)(toneSample(freq,(double)i/sr,bass)*12000);
-      play(buf,sr);
-    }).start();
-  }
-  void playDrum(int type){
-    new Thread(()->{
-      int sr=44100, len=sr/2; short[] buf=new short[len];
-      for(int i=0;i<len;i++) buf[i]=(short)(drumSample(type,(double)i/sr)*16000);
-      play(buf,sr);
-    }).start();
-  }
-  void play(short[] buf,int sr){
-    AudioTrack at=new AudioTrack(AudioManager.STREAM_MUSIC,sr,
-      AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT,
-      buf.length*2,AudioTrack.MODE_STATIC);
-    at.write(buf,0,buf.length); at.play();
-    try{ Thread.sleep(buf.length*1000L/sr+150); }catch(Exception e){}
-    at.stop(); at.release();
   }
 
   void exportWav(){
